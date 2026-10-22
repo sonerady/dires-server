@@ -22,7 +22,8 @@ async function sendRefundNotification(
   try {
     if (!env.ONESIGNAL_APP_ID || !env.ONESIGNAL_REST_API_KEY)
       throw new Error("OneSignal not configured");
-    const copy = refundCopy(row.language_code, row.refunded_credits);
+    // Admin toplu kararda dili sabitleyebilir (raw_response.notifyLang, ör. "en"); yeniden denemeler de aynı dili kullanır.
+    const copy = refundCopy(row.raw_response?.notifyLang || row.language_code, row.refunded_credits);
     const response = await fetchImpl(
       "https://api.onesignal.com/notifications",
       {

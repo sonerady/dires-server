@@ -74,9 +74,16 @@ router.post(
   "/admin/:id/decision",
   requireAdmin,
   wrap(async (req, res) => {
-    const { decision, note, verifiedOwner } = req.body || {};
+    const { decision, note, verifiedOwner, notifyLang, userMessage } = req.body || {};
     if (verifiedOwner && !UUID.test(verifiedOwner))
       return res.status(400).json({ success: false, reason: "invalid_owner" });
+    // İsteğe bağlı (22 Eki 2026, toplu onay): notifyLang bildirimi tek dilde gönderir; userMessage kullanıcıya
+    // gösterilen açıklamayı yapay zekâ yerine aynen bu metin yapar. İkisi de yoksa davranış değişmez.
+    if (
+      (notifyLang !== undefined && !/^[a-z]{2}(-[a-z0-9]{2,4})?$/i.test(String(notifyLang))) ||
+      (userMessage !== undefined && (typeof userMessage !== "string" || userMessage.trim().length < 5 || userMessage.length > 600))
+    )
+      return res.status(400).json({ success: false, reason: "invalid_decision" });
     if (
       !UUID.test(req.params.id) ||
       !["approve", "reject"].includes(decision) ||
@@ -100,13 +107,17 @@ router.post(
     let settled = result.request;
     if (!result.alreadySettled && settled && ["refunded", "appeal_rejected"].includes(settled.status)) {
       try {
-        const lang = String(settled.language_code || "en").toLowerCase().split("-")[0];
-        const text = await refundExplanation({ ...settled, raw_response: null }, lang);
-        if (text && text !== settled.summary) {
+        const fixedLang = notifyLang ? String(notifyLang).toLowerCase() : null;
+        const lang = fixedLang ? fixedLang.split("-")[0] : String(settled.language_code || "en").toLowerCase().split("-")[0];
+        const text = userMessage ? userMessage.trim() : await refundExplanation({ ...settled, raw_response: null }, lang);
+        const patch = { ...(settled.raw_response || {}) };
+        if (fixedLang) patch.notifyLang = fixedLang;
+        if (text && text !== settled.summary) patch.userNote = { text, lang, at: new Date().toISOString(), ...(userMessage ? { source: "admin" } : {}) };
+        if (patch.userNote !== settled.raw_response?.userNote || patch.notifyLang) {
           const updated = check(
             await db
               .from("credit_refund_requests")
-              .update({ raw_response: { ...(settled.raw_response || {}), userNote: { text, lang, at: new Date().toISOString() } } })
+              .update({ raw_response: patch })
               .eq("id", settled.id)
               .select("*")
               .single(),

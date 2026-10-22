@@ -117,3 +117,16 @@ test("rejected appeals get a kind explanation prompt; a stored note in the same 
   assert.equal(text, "Kayıtlı açıklama.");
   assert.equal(called, false);
 });
+test("admin-fixed notifyLang overrides the request language (and survives worker retries)", async () => {
+  const db = dbMock();
+  const result = await sendRefundNotification(db, { ...row, raw_response: { notifyLang: "en" } }, {
+    env: { ONESIGNAL_APP_ID: "app", ONESIGNAL_REST_API_KEY: "key" },
+    fetchImpl: async (url, options) => {
+      const payload = JSON.parse(options.body);
+      assert.equal(payload.headings.en, "Your refund is approved");
+      assert.match(payload.contents.en, /^20 credits are back in your account/);
+      return { ok: true, json: async () => ({ id: "notification" }) };
+    },
+  });
+  assert.equal(result.notification_status, "sent");
+});
