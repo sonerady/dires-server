@@ -48,6 +48,212 @@ const SEEDANCE_MODEL_ID = "bytedance/seedance-2.0/enterprise/image-to-video";
 const SEEDANCE_REF_MODEL_ID = "bytedance/seedance-2.0/enterprise/reference-to-video";
 // Referans modunda Seedance promptu her zaman @Image1 içerir → retry doğru modu bununla seçer
 const isReferencePrompt = (prompt) => typeof prompt === "string" && prompt.includes("@Image1");
+
+// 🧑 15 Kas 2026 — ByteDance Seedance 2.0 (enterprise) 11 Kas'tan beri gerçekçi insan yüzü içeren
+// girdi görsellerini (yapay zekâ mankeni dahil) "likenesses of real people" (partner_validation_failed)
+// ile ~5 sn içinde reddediyor; yüzsüz ürün görselleri geçiyor. Reddedilen iş AYNI girdilerle sıradaki
+// modele devredilir: Seedance 2.0 → Seedance 2.5 Flash (1080p ise 2.5 US; aynı istem/@Image/@Video,
+// yüzleri kabul ediyor) → Kling O3 Pro (son çare). fal_request_id'ye sağlayıcı öneki yazılır
+// ("s25:" / "kling:") → status/result çağrıları doğru modele gider. Kredi değişmez.
+const SEEDANCE25_FLASH_MODELS = {
+  i2v: "bytedance/seedance-2.5/flash/image-to-video",
+  ref: "bytedance/seedance-2.5/flash/reference-to-video",
+};
+// 2.5 Flash en fazla 720p → 1080p istekleri 2.5 US (aynı fal uygulaması: bytedance/seedance-2.5)
+const SEEDANCE25_US_MODELS = {
+  i2v: "bytedance/seedance-2.5/us/image-to-video",
+  ref: "bytedance/seedance-2.5/us/reference-to-video",
+};
+const KLING_I2V_MODEL_ID = "fal-ai/kling-video/o3/pro/image-to-video";
+const KLING_REF_MODEL_ID = "fal-ai/kling-video/o3/pro/reference-to-video";
+const FALLBACK_FAILED = "FALLBACK_FAILED";
+const FALLBACK_NEXT = { seedance: "s25", s25: "kling" };
+const KLING_MAX_REF_IMAGES = 7;
+const KLING_PROMPT_MAX = 2500;
+
+/** fal_request_id → { provider, modelId, requestId, pending } (öneksiz kayıtlar = Seedance 2.0) */
+function parseFalRequest(falRequestId) {
+  const m = typeof falRequestId === "string" ? falRequestId.match(/^(s25|kling):(.*)$/) : null;
+  if (m) {
+    const provider = m[1];
+    return {
+      provider,
+      // status/result uygulama düzeyinde çalışır (flash/us, i2v/ref aynı kuyruk)
+      modelId: provider === "s25" ? SEEDANCE25_FLASH_MODELS.i2v : KLING_I2V_MODEL_ID,
+      requestId: m[2],
+      pending: m[2] === "pending",
+    };
+  }
+  return { provider: "seedance", modelId: SEEDANCE_MODEL_ID, requestId: falRequestId, pending: false };
+}
+
+/** Seedance'ın "gerçek kişi benzerliği" GİRDİ reddi mi? (çıktı telif reddi vb. sayılmaz) */
+function isRealPersonRejection(err) {
+  const detail = err?.body?.detail;
+  if (!Array.isArray(detail)) return false;
+  return detail.some((d) => {
+    if (d?.type !== "content_policy_violation") return false;
+    if (/likeness|real (people|person)/i.test(String(d?.msg || ""))) return true;
+    const field = Array.isArray(d?.loc) ? String(d.loc[1] || "") : "";
+    return d?.ctx?.extra_info?.reason === "partner_validation_failed" && /image/.test(field);
+  });
+}
+
+// Seedance'a giden girdiler (referans görsel listesi DB'de tutulmuyor) → devir aynı girdileri
+// kullansın. Red ~5 sn'de gelir; arada sunucu yeniden başlarsa satırdaki görsellerle devredilir.
+const seedanceSubmitArgs = new Map();
+function rememberSubmitArgs(generationId, args) {
+  seedanceSubmitArgs.set(generationId, args);
+  const t = setTimeout(() => seedanceSubmitArgs.delete(generationId), 30 * 60 * 1000);
+  if (typeof t.unref === "function") t.unref();
+}
+
+function klingAspectRatio(aspectRatio) {
+  if (aspectRatio === "1:1") return "1:1";
+  if (["16:9", "4:3", "21:9"].includes(aspectRatio)) return "16:9";
+  return "9:16";
+}
+
+/** Kling istem sınırı 2500: son paragraf (storyboard/kalite kilidi) korunur, baştan kırpılır */
+function fitKlingPrompt(prompt) {
+  const text = String(prompt || "").trim();
+  if (text.length <= KLING_PROMPT_MAX) return text;
+  const cut = text.lastIndexOf("\n\n");
+  const tail = cut > 0 ? text.slice(cut + 2) : "";
+  if (tail && tail.length < 1000) {
+    return `${text.slice(0, KLING_PROMPT_MAX - tail.length - 2).trim()}\n\n${tail}`;
+  }
+  return text.slice(0, KLING_PROMPT_MAX);
+}
+
+async function submitKlingGeneration({
+  imageUrl,
+  prompt,
+  duration,
+  aspectRatio,
+  endImageUrl = null,
+  referenceMode = false,
+  imageUrls = null,
+  generateAudio = false,
+}) {
+  const text = fitKlingPrompt(prompt);
+  const refs = referenceMode
+    ? (Array.isArray(imageUrls) && imageUrls.length ? imageUrls : [imageUrl, endImageUrl])
+        .filter(Boolean)
+        .slice(0, KLING_MAX_REF_IMAGES)
+    : null;
+  const input = refs
+    ? {
+        prompt: text,
+        image_urls: refs,
+        aspect_ratio: klingAspectRatio(aspectRatio),
+        duration: String(duration),
+        generate_audio: !!generateAudio,
+      }
+    : {
+        prompt: text,
+        image_url: imageUrl,
+        duration: String(duration),
+        generate_audio: !!generateAudio,
+        ...(endImageUrl ? { end_image_url: endImageUrl } : {}),
+      };
+  console.log(
+    `🎬 [VIDEO-V2] Kling O3 (${refs ? `reference, ${refs.length} görsel` : "image"}) gönderiliyor:`,
+    JSON.stringify({ ...input, prompt: `${text.slice(0, 160)}…` }),
+  );
+  const { request_id: requestId } = await fal.queue.submit(refs ? KLING_REF_MODEL_ID : KLING_I2V_MODEL_ID, {
+    input,
+    webhookUrl: null,
+  });
+  if (!requestId) throw new Error("fal.ai (Kling) did not return a request_id");
+  return requestId;
+}
+
+/** Sağlayıcıya göre gönder → öneki eklenmiş fal_request_id döner */
+async function submitForProvider(provider, args) {
+  if (provider === "kling") return `kling:${await submitKlingGeneration(args)}`;
+  if (provider === "s25") {
+    const models = args.resolution === "1080p" ? SEEDANCE25_US_MODELS : SEEDANCE25_FLASH_MODELS;
+    return `s25:${await submitSeedanceGeneration({ ...args, models })}`;
+  }
+  return submitSeedanceGeneration(args);
+}
+
+/** Bellekte girdi yoksa (sunucu yeniden başladı) satırdan yeniden kur */
+function submitArgsFromRow(generation) {
+  const prompt = generation.enhanced_prompt || generation.user_prompt;
+  return {
+    imageUrl: generation.original_image_url,
+    prompt,
+    duration: normalizeDuration(generation.duration),
+    aspectRatio: normalizeAspectRatio(generation.aspect_ratio),
+    resolution: normalizeResolution(generation.resolution),
+    endUserId: String(generation.user_id),
+    endImageUrl: generation.back_image_url || null,
+    referenceMode: isReferencePrompt(prompt),
+    imageUrls: null,
+    videoUrls: null,
+    generateAudio: false,
+  };
+}
+
+const fallbackHandoffInflight = new Map();
+
+/**
+ * Gerçek-kişi reddi → aynı girdilerle sıradaki modele devret. Satır önce "<sağlayıcı>:pending" ile
+ * KOŞULLU sahiplenilir (worker + client poll aynı anda yakalarsa tek gönderim olur).
+ * true = devredildi (iş sürüyor), false = devredilemedi (normal başarısızlık + iade akışı).
+ */
+function handoffToFallback(generation, fromProvider) {
+  if (fallbackHandoffInflight.has(generation.id)) return fallbackHandoffInflight.get(generation.id);
+  const task = (async () => {
+    const next = FALLBACK_NEXT[fromProvider];
+    if (!next) return false;
+    if (String(generation.error_message || "").startsWith(FALLBACK_FAILED)) return false;
+    const args = seedanceSubmitArgs.get(generation.id) || submitArgsFromRow(generation);
+    // Remix'in referans videosu Kling'e verilemiyor → Kling'e devretme
+    if (next === "kling" && Array.isArray(args.videoUrls) && args.videoUrls.length) return false;
+
+    const oldFalId = generation.fal_request_id;
+    const { data: claimed, error: claimErr } = await supabase
+      .from("video_generations")
+      .update({ fal_request_id: `${next}:pending`, status: "processing", updated_at: new Date().toISOString() })
+      .eq("id", generation.id)
+      .eq("fal_request_id", oldFalId)
+      .select("id");
+    if (claimErr) {
+      console.error(`❌ [VIDEO-V2] ${generation.id} devir sahiplenilemedi:`, claimErr.message);
+      return false;
+    }
+    if (!claimed || !claimed.length) return true; // başka bir yol zaten devretti
+
+    try {
+      const newFalId = await submitForProvider(next, args);
+      await supabase
+        .from("video_generations")
+        .update({ fal_request_id: newFalId, error_message: null, updated_at: new Date().toISOString() })
+        .eq("id", generation.id);
+      console.log(`🔀 [VIDEO-V2] ${generation.id} ${fromProvider} gerçek-kişi reddi → ${newFalId}`);
+      startBackgroundProgression(generation.id);
+      return true;
+    } catch (err) {
+      console.error(`❌ [VIDEO-V2] ${generation.id} ${next} devri başarısız:`, err?.message);
+      await supabase
+        .from("video_generations")
+        .update({
+          fal_request_id: oldFalId,
+          error_message: `${FALLBACK_FAILED}: ${err?.message || "submit error"}`.slice(0, 500),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", generation.id)
+        .eq("fal_request_id", `${next}:pending`);
+      return false;
+    }
+  })().finally(() => fallbackHandoffInflight.delete(generation.id));
+  fallbackHandoffInflight.set(generation.id, task);
+  return task;
+}
+
 const REPLICATE_API_TOKEN = process.env.REPLICATE_API_TOKEN;
 
 async function callReplicateGeminiFlash(prompt, imageUrls = [], maxRetries = 5) {
@@ -405,12 +611,19 @@ function startBackgroundProgression(generationId, opts = {}) {
           return;
         }
 
-        const falStatus = await fal.queue.status(SEEDANCE_MODEL_ID, {
-          requestId: gen.fal_request_id,
+        const falReq = parseFalRequest(gen.fal_request_id);
+        if (falReq.pending) {
+          // Devir gönderiliyor — bir sonraki turda gerçek id okunur
+          await new Promise((r) => setTimeout(r, intervalMs));
+          continue;
+        }
+
+        const falStatus = await fal.queue.status(falReq.modelId, {
+          requestId: falReq.requestId,
           logs: true,
         });
         console.log(
-          `🧵 [VIDEO-V2-BG] ${generationId} (attempt ${attempt + 1}/${maxAttempts}) fal.ai status: ${falStatus.status}`
+          `🧵 [VIDEO-V2-BG] ${generationId} (attempt ${attempt + 1}/${maxAttempts}) ${falReq.provider} status: ${falStatus.status}`
         );
 
         if (falStatus.status === "COMPLETED") {
@@ -434,9 +647,22 @@ function startBackgroundProgression(generationId, opts = {}) {
             return;
           }
 
-          const finalResult = await fal.queue.result(SEEDANCE_MODEL_ID, {
-            requestId: gen.fal_request_id,
-          });
+          let finalResult;
+          try {
+            finalResult = await fal.queue.result(falReq.modelId, {
+              requestId: falReq.requestId,
+            });
+          } catch (resultErr) {
+            // Gerçek-kişi reddi → sıradaki modele devret, döngü yeni id ile sürer
+            if (
+              isRealPersonRejection(resultErr) &&
+              (await handoffToFallback(gen, falReq.provider))
+            ) {
+              await new Promise((r) => setTimeout(r, intervalMs));
+              continue;
+            }
+            throw resultErr;
+          }
           const falUrl = extractVideoUrl(finalResult);
           if (!falUrl) {
             await supabase
@@ -877,6 +1103,7 @@ async function submitSeedanceGeneration({
   imageUrls = null, // 🎬 video stüdyosu: tüm ürün görselleri (@Image1..N)
   videoUrls = null, // 🎬 remix: referans video (@Video1)
   generateAudio = false, // 🔊 fal'da ek ücretsiz; sesli kartlarda açık
+  models = { i2v: SEEDANCE_MODEL_ID, ref: SEEDANCE_REF_MODEL_ID }, // 🧑 devirde Seedance 2.5
 }) {
   const requestBody = {
     prompt,
@@ -899,9 +1126,9 @@ async function submitSeedanceGeneration({
     }
   }
 
-  console.log("🎬 [VIDEO-V2] Submitting to Seedance 2.0:", JSON.stringify(requestBody, null, 2));
+  console.log(`🎬 [VIDEO-V2] Submitting to ${referenceMode ? models.ref : models.i2v}:`, JSON.stringify(requestBody, null, 2));
 
-  const { request_id: requestId } = await fal.queue.submit(referenceMode ? SEEDANCE_REF_MODEL_ID : SEEDANCE_MODEL_ID, {
+  const { request_id: requestId } = await fal.queue.submit(referenceMode ? models.ref : models.i2v, {
     input: requestBody,
     webhookUrl: null,
   });
@@ -1146,7 +1373,7 @@ router.post("/generateImgToVidv2", async (req, res) => {
       console.log(`🧩 [VIDEO-V2] storyboard önizlemesi @Image${finalImageUrls.length} olarak eklendi`);
     }
 
-    const requestId = await submitSeedanceGeneration({
+    const submitArgs = {
       imageUrl,
       prompt: finalPrompt,
       duration: normalizedDuration,
@@ -1158,11 +1385,14 @@ router.post("/generateImgToVidv2", async (req, res) => {
       imageUrls: finalImageUrls,
       videoUrls: referenceVideoUrl ? [referenceVideoUrl] : null,
       generateAudio: skillBrief ? !!generate_audio : false,
-    });
+    };
+    const requestId = await submitSeedanceGeneration(submitArgs);
 
     console.log(`✅ [VIDEO-V2] Seedance request id: ${requestId}${isReferenceMode(brief) ? " (reference)" : ""}`);
 
     const generationId = uuidv4();
+    // Seedance gerçek-kişi reddederse devir (2.5 / Kling) aynı girdileri kullanır
+    rememberSubmitArgs(generationId, submitArgs);
     const insertPayload = {
       id: generationId,
       user_id: userId,
@@ -1295,14 +1525,24 @@ router.get("/videoStatusV2/:generationId", async (req, res) => {
     let videoUrl = null;
     let errorMessage = null;
 
+    const falReq = parseFalRequest(generation.fal_request_id);
+    if (falReq.pending) {
+      // Devir gönderiliyor. 3 dk'dan uzun takılırsa (süreç çöktü) başarısız say → iade.
+      const stuckMs = Date.now() - new Date(generation.updated_at || generation.created_at).getTime();
+      if (stuckMs < 3 * 60 * 1000) {
+        return res.status(200).json({ success: true, status: "processing", videoUrl: null, generation });
+      }
+    }
+
     try {
-      const falStatus = await fal.queue.status(SEEDANCE_MODEL_ID, {
-        requestId: generation.fal_request_id,
+      if (falReq.pending) throw new Error("Fallback handoff timed out");
+      const falStatus = await fal.queue.status(falReq.modelId, {
+        requestId: falReq.requestId,
         logs: true,
       });
 
       console.log(
-        `🔎 [VIDEO-V2] Seedance status for ${generation.fal_request_id}:`,
+        `🔎 [VIDEO-V2] ${falReq.provider} status for ${falReq.requestId}:`,
         falStatus.status
       );
 
@@ -1324,8 +1564,8 @@ router.get("/videoStatusV2/:generationId", async (req, res) => {
             videoUrl
           );
         } else {
-          const finalResult = await fal.queue.result(SEEDANCE_MODEL_ID, {
-            requestId: generation.fal_request_id,
+          const finalResult = await fal.queue.result(falReq.modelId, {
+            requestId: falReq.requestId,
           });
 
           videoUrl = extractVideoUrl(finalResult);
@@ -1355,6 +1595,18 @@ router.get("/videoStatusV2/:generationId", async (req, res) => {
         status = "processing";
       }
     } catch (pollError) {
+      // 🧑 Gerçek-kişi reddi → sıradaki modele devret; istemci "processing" görmeye devam eder
+      if (
+        isRealPersonRejection(pollError) &&
+        (await handoffToFallback(generation, falReq.provider))
+      ) {
+        return res.status(200).json({
+          success: true,
+          status: "processing",
+          videoUrl: null,
+          generation: { ...generation, status: "processing" },
+        });
+      }
       console.error("❌ [VIDEO-V2] Polling error:", pollError.message);
       status = "failed";
       errorMessage = pollError.message || "fal.ai polling error";
@@ -1382,15 +1634,11 @@ router.get("/videoStatusV2/:generationId", async (req, res) => {
         console.log(`🔄 [VIDEO-V2] Retrying Seedance request (${nextRetry}/${MAX_RETRIES})`);
 
         try {
-          const newRequestId = await submitSeedanceGeneration({
-            imageUrl: generation.original_image_url,
-            prompt: generation.enhanced_prompt || generation.user_prompt,
-            duration: normalizeDuration(generation.duration),
-            aspectRatio: normalizeAspectRatio(generation.aspect_ratio),
-            resolution: normalizeResolution(generation.resolution),
-            endUserId: String(generation.user_id),
-            endImageUrl: generation.back_image_url || null,
-          });
+          // Devredilmiş iş aynı sağlayıcıda yeniden denenir (Seedance 2.0 yine reddeder)
+          const newRequestId = await submitForProvider(
+            falReq.provider,
+            seedanceSubmitArgs.get(generationId) || submitArgsFromRow(generation),
+          );
 
           await supabase
             .from("video_generations")
