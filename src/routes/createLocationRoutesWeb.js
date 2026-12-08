@@ -88,7 +88,7 @@ async function generateLocationWithImagen4Fast(prompt, userId) {
 
     const response = await fetch(
       // ⚠️ 25 Ağu 2026: fal imagen4 ucunu kaldırdı (404) → nano-banana-2 t2i
-      "https://fal.run/google/nano-banana-2.1",
+      "https://fal.run/google/nano-banana-3",
       {
         method: "POST",
         headers: {

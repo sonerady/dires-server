@@ -151,7 +151,7 @@ async function callNanoBananaKitEdit({ prompt, imageUrls, aspectRatio, maxRetrie
     if (!urls.length) throw new Error("No input images for Nano Banana kit edit");
 
     const models = [
-        { name: "nano-banana-2.1", url: "https://fal.run/google/nano-banana-2.1/edit" }, // Eki 2026: NB Pro yedeği kaldırıldı
+        { name: "nano-banana-3", url: "https://fal.run/google/nano-banana-3/edit" }, // Eki 2026: NB Pro yedeği kaldırıldı
     ];
 
     for (const model of models) {

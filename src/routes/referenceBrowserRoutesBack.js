@@ -3153,7 +3153,7 @@ router.post("/generate", async (req, res) => {
     // V2 model seçimi (Pro model)
     const isV2 = req.body.quality === "v2";
     const falModel = isV2 // req.body'de quality varsa v2 kontrolü yap
-      ? "google/nano-banana-2.1/edit"
+      ? "google/nano-banana-3/edit"
       : "google/nano-banana-lite/edit";
 
     console.log(

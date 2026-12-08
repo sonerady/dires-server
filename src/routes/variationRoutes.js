@@ -63,7 +63,7 @@ const VARIATION_MODEL_SETTINGS = {
 // 10 Eki 2026 (kullanıcı isteği): bu listedeki kullanıcıların Çeşitlendir'i GPT 2.5 yerine
 // Nano Banana 2.1'e gider; diğer herkes GPT 2.5'te kalır. Liste env ile genişletilebilir:
 // VARIATION_NB21_USER_IDS="uuid1,uuid2". Hata olursa yine Nano Banana Lite yedeği çalışır.
-const VARIATION_NB21_MODEL = "google/nano-banana-2.1/edit";
+const VARIATION_NB21_MODEL = "google/nano-banana-3/edit";
 const VARIATION_NB21_USER_IDS = new Set([
   "ae008ffe-039b-4389-a1e4-f3b344556f46",
   ...String(process.env.VARIATION_NB21_USER_IDS || "")
@@ -178,7 +178,7 @@ function selectVariationModel(userId, sizeRatio, aspectRatio) {
   if (usesNb21Variation(userId)) {
     return {
       model: VARIATION_NB21_MODEL,
-      label: "Nano Banana 2.1",
+      label: "Nano Banana 3",
       settings: { ...VARIATION_NB21_SETTINGS, aspect_ratio: aspectRatio || "auto" },
     };
   }

@@ -5207,7 +5207,7 @@ async function runPhotoSwapGeneration({ res, mode, userId, generationId, sourceU
     const thinkingLevel = await getNb2ThinkingLevel();
     // Kaynak kare zaten tam çözünürlüklü: 2K çıktı düşürme yapmaz. 2 NB2 denemesi,
     // olmazsa Nano Banana Pro ile son deneme.
-    const attempts = ["google/nano-banana-2.1/edit", "google/nano-banana-2.1/edit", "google/nano-banana-2.1/edit"];
+    const attempts = ["google/nano-banana-3/edit", "google/nano-banana-3/edit", "google/nano-banana-3/edit"];
     let resultUrl = null;
     let lastError = null;
     for (let index = 0; index < attempts.length && !resultUrl; index++) {
@@ -7857,8 +7857,8 @@ The final image must read as the SAME street-style photograph — same person-in
         const isV2 = qualityVersion === "v2";
         // Model seçimi:
         //   v1 (default)    → openai/gpt-image-2/edit (aşağıdaki branch'te handle edilir)
-        //   v2 veya backSide → google/nano-banana-2.1/edit (2K)
-        const falModel = "google/nano-banana-2.1/edit"; // v2 → NB 2.1 2K (Eki 2026; eskiden NB Pro)
+        //   v2 veya backSide → google/nano-banana-3/edit (2K)
+        const falModel = "google/nano-banana-3/edit"; // v2 → NB 2.1 2K (Eki 2026; eskiden NB Pro)
 
         logger.log(
           `🎨 [QUALITY_VERSION] Seçilen versiyon: ${qualityVersion}, Model (v2/backSide fallback): ${falModel}`,
@@ -7946,7 +7946,7 @@ The final image must read as the SAME street-style photograph — same person-in
           }
           {
             // ── nano-banana-2 yolu ──
-            const nanoModel = "google/nano-banana-2.1/edit";
+            const nanoModel = "google/nano-banana-3/edit";
             // 🧠 Render öncesi muhakeme — app_config.nb2_thinking_level ile yönetilir
             const nb2ThinkingLevel = await getNb2ThinkingLevel();
             const nb2Force2K = useNb2 && NB2_2K_USER_IDS.has(String(userId || ""));

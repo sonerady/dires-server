@@ -3744,7 +3744,7 @@ router.post("/generate", async (req, res) => {
     const isV2 = req.body.quality === "v2";
     const isNb2Tool = isEditMode || isPoseChange || isColorChange || req.body.isBackSideAnalysis;
     const falModel = isNb2Tool ? NB2_EDIT_MODEL : isV2
-      ? "google/nano-banana-2.1/edit"
+      ? "google/nano-banana-3/edit"
       : "google/nano-banana-lite/edit";
 
     logger.log(
