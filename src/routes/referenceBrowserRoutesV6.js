@@ -4894,8 +4894,8 @@ router.post("/generate", async (req, res) => {
         const isV2 = qualityVersion === "v2";
         // Model seçimi:
         //   v1 (default)    → openai/gpt-image-2/edit (aşağıdaki branch'te handle edilir)
-        //   v2 veya backSide → google/nano-banana-3/edit (2K)
-        const falModel = "google/nano-banana-3/edit"; // v2/backSide için
+        //   v2 veya backSide → google/nano-banana-2.1/edit (2K)
+        const falModel = "google/nano-banana-2.1/edit"; // v2/backSide için
 
         logger.log(
           `🎨 [QUALITY_VERSION] Seçilen versiyon: ${qualityVersion}, Model (v2/backSide fallback): ${falModel}`
@@ -4909,7 +4909,7 @@ router.post("/generate", async (req, res) => {
 
         // 🎨 V1 MODE → app_config.is_gpt bayrağına göre model seç:
         //   true  → GPT Image 2 (openai/gpt-image-2/edit)
-        //   false → nano-banana-2 (google/nano-banana-3/edit)
+        //   false → nano-banana-2 (google/nano-banana-2.1/edit)
         // v2 veya backSide analysis için aşağıdaki nano-banana akışı devam eder.
         if (!isV2 && !req.body.isBackSideAnalysis) {
           const useGpt = await isGptEnabledForV1();
@@ -4952,7 +4952,7 @@ router.post("/generate", async (req, res) => {
             break;
           } else {
             // ── nano-banana-2 yolu ──
-            const nanoModel = "google/nano-banana-3/edit";
+            const nanoModel = "google/nano-banana-2.1/edit";
             const nanoRequestBody = {
               prompt: enhancedPrompt,
               image_urls: imageInputArray,

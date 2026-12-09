@@ -93,8 +93,8 @@ async function callFal({ prompt, imageUrls = null, aspectRatio = "4:5", resoluti
   const edit = Array.isArray(imageUrls) && imageUrls.length > 0;
   const models = [
     // Eki 2026 (kullanıcı kararı): NB Pro yerine Nano Banana 2.1 4K; yedek = aynı model, istenen çözünürlük
-    { name: "nano-banana-3", url: `https://fal.run/google/nano-banana-3${edit ? "/edit" : ""}`, resolution: "4K" },
-    { name: "nano-banana-3", url: `https://fal.run/google/nano-banana-3${edit ? "/edit" : ""}` },
+    { name: "nano-banana-2.1", url: `https://fal.run/google/nano-banana-2.1${edit ? "/edit" : ""}`, resolution: "4K" },
+    { name: "nano-banana-2.1", url: `https://fal.run/google/nano-banana-2.1${edit ? "/edit" : ""}` },
   ];
 
   for (const model of models) {

@@ -285,7 +285,7 @@ async function generateKitV2Scene(prompt, imageUrls, userId, generationProfile) 
         imageUrls,
         userId
     );
-    // Ara 2026 (kullanıcı kararı): e-ticaret kitinin TÜM sahneleri (hayalet manken dahil) yalnız Nano Banana 3, 2K.
+    // Ara 2026 (kullanıcı kararı): e-ticaret kitinin TÜM sahneleri (hayalet manken dahil) yalnız Nano Banana 2.1, 2K (9 Ara: NB 3 geri alındı).
     // generationProfile artık modeli değiştirmez; yalnız log için tutuluyor.
     return generateKitImage({ prompt, imageUrls: inputUrls, aspectRatio: KIT_V2_ASPECT_RATIO, tag: "KIT_V2", generationProfile, nbOnly: true, nbResolution: "2K" });
 }
@@ -724,7 +724,7 @@ CRITICAL: Respond ONLY with a valid JSON object. No markdown, no code blocks, no
                             resultImageUrl: optimizedResultUrl, primaryProductImageUrl: optimizedReferenceUrl,
                         });
                         const prompt = applyKitRefinerContract(input.prompt, sceneTypes[index]);
-                        console.log(`🎨 [KIT_V2] Generating ${sceneTypes[index]} via Nano Banana 3 (2K, 9:16)...`);
+                        console.log(`🎨 [KIT_V2] Generating ${sceneTypes[index]} via Nano Banana 2.1 (2K, 9:16)...`);
                         const generatedUrl = await generateKitV2Scene(prompt, input.imageUrls, userId, input.generationProfile);
 
                         const savedUrl = await saveGeneratedImageToUserBucket(
@@ -859,7 +859,7 @@ router.post("/retry-kit-scene", async (req, res) => {
         const prompt = applyKitRefinerContract(input.prompt, sceneType);
 
         // Generate the image — kit route (GPT Image 2.5 medium → NB2 fallback, 9:16)
-        console.log(`🔄 [KIT_V2_RETRY] Using Nano Banana 3 (2K, 9:16) for scene ${sceneIndex} (${sceneType})`);
+        console.log(`🔄 [KIT_V2_RETRY] Using Nano Banana 2.1 (2K, 9:16) for scene ${sceneIndex} (${sceneType})`);
         const generatedUrl = await generateKitV2Scene(prompt, input.imageUrls, userId, input.generationProfile);
         const savedUrl = await saveGeneratedImageToUserBucket(generatedUrl, userId || "anonymous", sceneType);
 

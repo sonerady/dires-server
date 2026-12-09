@@ -7543,8 +7543,8 @@ SIZE REFERENCE IMAGE: An additional size/scale reference image is attached along
         const isV2 = qualityVersion === "v2";
         // Model seçimi:
         //   v1 (default)    → openai/gpt-image-2/edit (aşağıdaki branch'te handle edilir)
-        //   v2 veya backSide → google/nano-banana-3/edit (2K)
-        const falModel = "google/nano-banana-3/edit"; // v2/backSide için
+        //   v2 veya backSide → google/nano-banana-2.1/edit (2K)
+        const falModel = "google/nano-banana-2.1/edit"; // v2/backSide için
 
         logger.log(
           `🎨 [QUALITY_VERSION] Seçilen versiyon: ${qualityVersion}, Model (v2/backSide fallback): ${falModel}`,
@@ -7632,7 +7632,7 @@ SIZE REFERENCE IMAGE: An additional size/scale reference image is attached along
           }
           {
             // ── nano-banana-2 yolu ──
-            const nanoModel = "google/nano-banana-3/edit";
+            const nanoModel = "google/nano-banana-2.1/edit";
             // 🧠 Render öncesi muhakeme — app_config.nb2_thinking_level ile yönetilir
             const nb2ThinkingLevel = await getNb2ThinkingLevel();
             const nanoRequestBody = {

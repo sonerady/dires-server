@@ -143,7 +143,7 @@ async function callGpt25KitEdit({ prompt, imageUrls, imageSize, maxRetries = 2, 
     }
 }
 
-// ─── Nano Banana 3 (fal.run, senkron) ───
+// ─── Nano Banana 2.1 (fal.run, senkron) ───
 async function callNanoBananaKitEdit({ prompt, imageUrls, aspectRatio, maxRetries = 2, tag = "KIT", resolution = "1K" }) {
     const FAL_API_KEY = process.env.FAL_API_KEY;
     if (!FAL_API_KEY) throw new Error("FAL_API_KEY environment variable is not set");
@@ -151,7 +151,7 @@ async function callNanoBananaKitEdit({ prompt, imageUrls, aspectRatio, maxRetrie
     if (!urls.length) throw new Error("No input images for Nano Banana kit edit");
 
     const models = [
-        { name: "nano-banana-3", url: "https://fal.run/google/nano-banana-3/edit" }, // Eki 2026: NB Pro yedeği kaldırıldı
+        { name: "nano-banana-2.1", url: "https://fal.run/google/nano-banana-2.1/edit" }, // Eki 2026: NB Pro yedeği kaldırıldı
     ];
 
     for (const model of models) {
@@ -191,7 +191,7 @@ async function callNanoBananaKitEdit({ prompt, imageUrls, aspectRatio, maxRetrie
         }
         console.log(`⚠️ [${tag}_NB] ${model.name} failed, trying next model...`);
     }
-    throw new Error("Nano Banana 3 failed on Fal.ai");
+    throw new Error("Nano Banana 2.1 failed on Fal.ai");
 }
 
 /**
@@ -203,12 +203,12 @@ async function callNanoBananaKitEdit({ prompt, imageUrls, aspectRatio, maxRetrie
  * @param {string} [p.tag] — log etiketi
  * @param {string} [p.route] — test/override; yoksa app_config.kit_route
  * @param {string} [p.generationProfile] — "refiner" for ghost: same GPT quality as Refiner, no NB fallback
- * @param {boolean} [p.nbOnly] — yalnız Nano Banana 3 (GPT yok, yedek yok; kit_route ve refiner profili yok sayılır)
+ * @param {boolean} [p.nbOnly] — yalnız Nano Banana 2.1 (GPT yok, yedek yok; kit_route ve refiner profili yok sayılır)
  * @param {string} [p.nbResolution] — nbOnly'de NB çözünürlüğü ("1K" | "2K" | "4K"); varsayılan 2K
  */
 async function generateKitImage({ prompt, imageUrls, aspectRatio, tag = "KIT", route, generationProfile, nbOnly = false, nbResolution = "2K" } = {}) {
     if (nbOnly) {
-        // Ara 2026 (kullanıcı kararı): e-ticaret kiti tamamen Nano Banana 3 — GPT'ye hiç gitmez.
+        // Ara 2026 (kullanıcı kararı): e-ticaret kiti tamamen Nano Banana (9 Ara: NB 3 → 2.1) — GPT'ye hiç gitmez.
         return callNanoBananaKitEdit({
             prompt, imageUrls, aspectRatio: toAspectRatio(aspectRatio), tag, maxRetries: 3, resolution: nbResolution,
         });

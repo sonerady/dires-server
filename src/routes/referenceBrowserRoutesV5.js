@@ -5025,7 +5025,7 @@ router.post("/generate", async (req, res) => {
         // Back side analysis modunda her zaman nano-banana-pro kullan
         const falModel =
           isV2 || req.body.isBackSideAnalysis
-            ? "google/nano-banana-3/edit"
+            ? "google/nano-banana-2.1/edit"
             : "google/nano-banana-lite/edit";
 
         logger.log(

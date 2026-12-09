@@ -1,7 +1,7 @@
 // Direct model policy for color, pose, backside, Edit Room and Edit Chat.
-const NB2_EDIT_MODEL = "google/nano-banana-3/edit";
+const NB2_EDIT_MODEL = "google/nano-banana-2.1/edit";
 // Eki 2026 (kullanıcı kararı): v2 artık NB Pro değil, Nano Banana 2.1 2K. Ad geriye uyum için korunuyor.
-const NBPRO_EDIT_MODEL = "google/nano-banana-3/edit";
+const NBPRO_EDIT_MODEL = "google/nano-banana-2.1/edit";
 
 /**
  * Araç ekranlarının (renk değiştir, poz değiştir, arka taraf) kalite versiyonu

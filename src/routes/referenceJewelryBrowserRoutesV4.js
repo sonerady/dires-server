@@ -3584,13 +3584,13 @@ router.post("/generate", async (req, res) => {
 
         // Kalite versiyonuna göre model URL ve parametreleri güncelle
         // Fal.ai model seçimi
-        let falModel = "google/nano-banana-3/edit"; // Model ID for Fal.ai (v1 → nano-banana-2)
+        let falModel = "google/nano-banana-2.1/edit"; // Model ID for Fal.ai (v1 → nano-banana-2)
 
         if (qualityVersion === "v2") {
           logger.log(
             "🚀 [QUALITY] V2 seçili - Fal.ai Nano Banana 2.1 2K kullanılacak"
           );
-          falModel = "google/nano-banana-3/edit"; // v2 → Nano Banana 2.1 2K (Eki 2026; eskiden NB Pro)
+          falModel = "google/nano-banana-2.1/edit"; // v2 → Nano Banana 2.1 2K (Eki 2026; eskiden NB Pro)
         } else {
           logger.log(
             "🚀 [QUALITY] V1 seçili - Fal.ai Nano Banana parametreleri (varsayılan)"
