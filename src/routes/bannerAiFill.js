@@ -51,13 +51,17 @@ User's request: ${prompt}
 
 Fill in all text elements. Return ONLY the JSON array:`;
 
-    const output = await replicate.run("google/gemini-3-flash", {
-      input: {
-        prompt: `${systemPrompt}\n\n${userMessage}`,
-        max_tokens: 1024,
-        temperature: 0.7,
-      },
-    });
+    // 9 Ara 2026: Replicate çalışmadığı için fal OpenRouter Gemini'ye gidiyor (REPLICATE_GEMINI_VIA_FAL=0 → eski yol).
+    const viaFal = require("../utils/replicateGeminiViaFal");
+    const output = viaFal.isReplicateGeminiViaFalEnabled()
+      ? await viaFal.runViaFal({ prompt: `${systemPrompt}\n\n${userMessage}`, max_output_tokens: 1024, temperature: 0.7 })
+      : await replicate.run("google/gemini-3-flash", {
+          input: {
+            prompt: `${systemPrompt}\n\n${userMessage}`,
+            max_tokens: 1024,
+            temperature: 0.7,
+          },
+        });
 
     // Replicate returns output as string or array of strings
     let responseText = "";

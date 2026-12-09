@@ -129,4 +129,54 @@ function installReplicateGeminiViaFal() {
   console.log(`🔀 [REPLICATE→FAL] köprü ${ENABLED ? "AÇIK" : "kapalı"} (model: ${FAL_MODEL})`);
 }
 
-module.exports = { installReplicateGeminiViaFal, runViaFal, _interceptor: interceptor };
+/**
+ * Akışlı (streaming) metin üretimi — destek asistanı gibi SDK tabanlı akışlar için.
+ * fal openrouter/router akışı her olayda o ana kadarki TAM metni (kümülatif) verir; burada fark (delta) üretilir.
+ * @returns {Promise<{text: string, finishReason: string|null}>}
+ */
+async function streamViaFal({ systemPrompt, prompt, maxTokens = 4096, temperature = 1, signal, onDelta }) {
+  const stream = await getFal().stream("openrouter/router", {
+    input: {
+      model: FAL_MODEL,
+      prompt: String(prompt || ""),
+      ...(systemPrompt ? { system_prompt: String(systemPrompt) } : {}),
+      max_tokens: maxTokens,
+      temperature,
+    },
+  });
+  const abort = () => { try { stream.abort(); } catch {} };
+  if (signal) {
+    if (signal.aborted) abort();
+    signal.addEventListener("abort", abort, { once: true });
+  }
+  let text = "";
+  try {
+    for await (const ev of stream) {
+      if (ev?.error) throw new Error(`fal openrouter: ${ev.error}`);
+      const next = typeof ev?.output === "string" ? ev.output : "";
+      if (next.length > text.length && next.startsWith(text)) {
+        const delta = next.slice(text.length);
+        text = next;
+        if (delta && onDelta) onDelta(delta);
+      }
+    }
+    const done = await stream.done();
+    if (done?.error) throw new Error(`fal openrouter: ${done.error}`);
+    const finalText = typeof done?.output === "string" && done.output.length >= text.length ? done.output : text;
+    if (finalText.length > text.length && finalText.startsWith(text) && onDelta) onDelta(finalText.slice(text.length));
+    const usage = done?.usage || {};
+    const finishReason = Number(usage.completion_tokens) >= maxTokens ? "length" : null;
+    return { text: finalText, finishReason };
+  } finally {
+    if (signal) signal.removeEventListener("abort", abort);
+  }
+}
+
+module.exports = {
+  installReplicateGeminiViaFal,
+  runViaFal,
+  streamViaFal,
+  isReplicateGeminiViaFalEnabled: () => ENABLED,
+  FAL_OPENROUTER_GEMINI_MODEL: FAL_MODEL,
+  _interceptor: interceptor,
+};
