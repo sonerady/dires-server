@@ -231,6 +231,8 @@ app.use("/api/support/inbound", express.raw({ type: "application/json", limit: "
 // aşıp üretim başlamadan 413 alıyordu. Sınır 150 MB; yeni istemciler ayrıca göndermeden önce küçültür.
 app.use(bodyParser.json({ limit: "150mb" }));
 app.use(bodyParser.urlencoded({ limit: "150mb", extended: true }));
+// 🍌 Nano Banana yönlendirmesi: istek bağlamı (kullanıcı kimliği) — herkes NB 3, kurumsal istisnalar NB 2.1.
+app.use(require("./utils/nbRouting").nbRoutingMiddleware);
 // 🌍 Kullanıcı ülkesi — istek IP'sinden users.country (admin bayrak sütunu)
 {
   const { createUserCountryMiddleware } = require("./middleware/userCountry");
