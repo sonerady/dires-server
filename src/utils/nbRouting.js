@@ -2,7 +2,8 @@
 //
 // Kodun her yerinde model adı hâlâ "google/nano-banana-2.1(/edit)" olarak yazılı. Bu modül isteği
 // gönderilmeden hemen önce yakalar ve kimin isteği olduğuna göre modeli seçer:
-//   • varsayılan (herkes)              → google/nano-banana-3   (thinking "medium")
+//   • varsayılan (herkes)              → google/nano-banana-2.1 (thinking "high") — 9 Ara 2026'dan beri
+//     (env NB_DEFAULT_MODEL=3 olursa herkes → google/nano-banana-3, thinking "medium")
 //   • kurumsal istisna (She Is Me / KissProm ekip hesapları) → google/nano-banana-2.1 (thinking "high")
 //
 // Yakalanan yollar:
@@ -28,6 +29,9 @@ const LEVELS = new Set(["minimal", "medium", "high"]);
 const pickLevel = (v, fallback) => (LEVELS.has(String(v || "").trim()) ? String(v).trim() : fallback);
 const NB3_THINKING_LEVEL = pickLevel(process.env.NB3_THINKING_LEVEL, "medium");
 const NB21_THINKING_LEVEL = pickLevel(process.env.NB21_THINKING_LEVEL, "high");
+// 9 Ara 2026 (kullanıcı kararı): varsayılan yeniden herkes NB 2.1 (high). NB 3'e toplu geçiş için
+// Railway'de NB_DEFAULT_MODEL=3 ayarla (o zaman istisna listesi yine NB 2.1'de kalır).
+const NB3_DEFAULT = String(process.env.NB_DEFAULT_MODEL || "2.1").trim() === "3";
 
 const als = new AsyncLocalStorage();
 
@@ -111,6 +115,7 @@ function useNb21ForCurrentUser() {
 /** "google/nano-banana-2.1…" içeren model/URL metnini kullanıcıya göre NB 3'e çevirir. */
 function routeNbTarget(target) {
   if (typeof target !== "string" || !target.includes(NB21_SLUG)) return target;
+  if (!NB3_DEFAULT) return target;
   if (useNb21ForCurrentUser()) return target;
   return target.replace(NB_SLUG_RE, NB3_SLUG);
 }
