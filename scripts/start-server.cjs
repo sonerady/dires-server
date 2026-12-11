@@ -28,7 +28,11 @@ function selectNode() {
 try {
   const node = selectNode();
   if (node !== process.execPath) console.log('[Backend] Switching from Node ' + process.versions.node + ' to ' + node);
-  const child = spawn(node, [require.resolve('nodemon/bin/nodemon.js'), 'src/app.js'], {
+  // Production'da nodemon YOK: çökünce süreç çıksın ki Railway yeniden başlatsın
+  // (nodemon "waiting for file changes" deyip ayakta kalıyordu → 11 Ara 2026 kesintisi).
+  const isProd = process.env.NODE_ENV === 'production' || !!process.env.RAILWAY_ENVIRONMENT || !!process.env.RAILWAY_ENVIRONMENT_NAME;
+  const args = isProd ? ['src/app.js'] : [require.resolve('nodemon/bin/nodemon.js'), 'src/app.js'];
+  const child = spawn(node, args, {
     cwd: root,
     stdio: 'inherit',
     env: { ...process.env, PATH: path.dirname(node) + path.delimiter + (process.env.PATH || '') },

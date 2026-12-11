@@ -103,7 +103,7 @@ function currentUserId() {
   const store = als.getStore();
   if (!store) return null;
   if (store.userId) return store.userId;
-  return userIdFromReq(store.req);
+  return userIdFromReq(store.reqRef ? store.reqRef.deref() : store.req);
 }
 
 function useNb21ForCurrentUser() {
@@ -170,8 +170,11 @@ function patchFalClient() {
 }
 
 // ─── Express ara katmanı ───
+// Bellek: isteğin kendisini değil yalnız zayıf referansını saklarız. Bağlam, istek sırasında açılan
+// uzun ömürlü kaynaklara (havuz soketleri, zamanlayıcılar) miras kalır; req'i güçlü tutmak 11 Ara 2026'da
+// büyük gövdeli istekleri bellekte biriktirip OOM çöküşüne yol açtı.
 function nbRoutingMiddleware(req, _res, next) {
-  als.run({ req }, next);
+  als.run({ reqRef: new WeakRef(req) }, next);
 }
 
 /** Arka plan işleri için: istek dışında çalışan kodu belirli bir kullanıcı adına sarmalar. */

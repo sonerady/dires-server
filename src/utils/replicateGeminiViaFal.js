@@ -16,7 +16,7 @@ const ENABLED = !["0", "false", "off"].includes(String(process.env.REPLICATE_GEM
 const FAL_MODEL = process.env.FAL_OPENROUTER_GEMINI_MODEL || "google/gemini-3-flash-preview";
 const CREATE_RE = /^https:\/\/api\.replicate\.com\/v1\/models\/google\/gemini-3(?:\.5)?-flash\/predictions\/?(?:[?#]|$)/;
 const GET_RE = /^https:\/\/api\.replicate\.com\/v1\/predictions\/(falor_[A-Za-z0-9]+)\/?(?:[?#]|$)/;
-const STORE_TTL_MS = 30 * 60 * 1000;
+const STORE_TTL_MS = 10 * 60 * 1000;
 const store = new Map();
 
 let falClient = null;
@@ -59,11 +59,16 @@ async function runViaFal(input = {}) {
   return output;
 }
 
+// Yalnız sonucu kısa süre tut (girdi = büyük prompt/görsel; bellekte tutulmaz). Her yazımda süresi
+// dolanlar silinir ve kayıt sayısı sınırlanır.
+const STORE_MAX = 200;
 function remember(id, payload) {
-  store.set(id, { payload, at: Date.now() });
-  if (store.size > 500) {
-    const cutoff = Date.now() - STORE_TTL_MS;
-    for (const [k, v] of store) if (v.at < cutoff) store.delete(k);
+  const { input, ...slim } = payload || {};
+  store.set(id, { payload: slim, at: Date.now() });
+  const cutoff = Date.now() - STORE_TTL_MS;
+  for (const [k, v] of store) {
+    if (v.at < cutoff || store.size > STORE_MAX) store.delete(k);
+    else break;
   }
 }
 
