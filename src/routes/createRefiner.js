@@ -145,6 +145,7 @@ const teamService = require("../services/teamService");
 const logger = require("../utils/logger");
 const { optimizeImageUrl } = require("../utils/imageOptimizer");
 const { callGeminiFlash } = require("../utils/promptEnhanceProvider");
+const { readNecklace, buildNecklaceRules } = require("../utils/refinerNecklaceStaging");
 const {
   resolveBackgroundHex,
   describeBackgroundForPrompt,
@@ -5262,6 +5263,7 @@ ABSOLUTELY NO ADDED TEXT: The finished photograph must contain no added text of 
     );
 
     let enhancedPrompt, backgroundRemovedImage;
+    let necklaceReadingPromise = null;
 
     // ── 🔧 REFINER ÇEKİM TARZI / REFERANS KARESİ ────────────────────────────
     // Kullanıcı ya beğendiği bir katalog karesini referans yükler ya da kayıtlı
@@ -5606,6 +5608,11 @@ ABSOLUTELY NO ADDED TEXT: The finished photograph must contain no added text of 
           "🤖 [GEMINI CALL - REFINER] - isMultipleProducts:",
           isMultipleProducts,
         );
+
+        // 📿 Kolyede uç var mı? Prompt üretimiyle PARALEL okunur, bekleme eklemez.
+        if (isNecklacesStaging && stagingExampleRefUrl) {
+          necklaceReadingPromise = readNecklace(finalImage);
+        }
 
         enhancedPrompt = await enhancePromptWithGemini(
           promptText ||
@@ -5973,6 +5980,15 @@ MULTIPLE-ANGLE PRODUCT REFERENCE: The first ${1 + refinerAngleExtraUrls.length} 
           [1, 2, 3].includes(stagingStyleValue)
         ) {
           refinerInputs = [stagingExampleRefUrl, finalImage, ...refinerAngleExtraUrls];
+          const necklaceReading = isNecklacesStaging ? await necklaceReadingPromise : null;
+          const necklaceRules = isNecklacesStaging
+            ? buildNecklaceRules(stagingStyleValue, necklaceReading)
+            : null;
+          if (necklaceRules) {
+            logger.log(
+              `📿 [REFINER NECKLACE] uç: ${necklaceReading ? (necklaceReading.hasPendant ? "var" : "yok") : "okunamadı"}`,
+            );
+          }
           const swapNoun = isShoesStaging
             ? "shoe"
             : isEarringsStaging
@@ -6004,7 +6020,7 @@ MULTIPLE-ANGLE PRODUCT REFERENCE: The first ${1 + refinerAngleExtraUrls.length} 
               : isRingsStaging
                 ? "its exact band shape, width, thickness and profile, metal color and finish (yellow gold, rose gold, white gold, silver, two-tone, plated or oxidised — whatever the user's photograph shows), centre stone shape, cut, size, color and clarity, setting and prong type, gallery and shoulder construction, any side stones, pavé, milgrain, texture, engraving and branding"
                 : isNecklacesStaging
-                  ? "its exact chain type, link shape and repeat pattern, chain thickness and length, metal color and finish (yellow gold, rose gold, white gold, silver, plated or oxidised — whatever the user's photograph shows) or its real non-metal material (cord, leather, silk, beads, pearls), the pendant's exact shape, size and construction, every stone's shape, cut, size and color, the setting and bezel type, the bail, any charms, engraving and branding, and the clasp type"
+                  ? necklaceRules.identity
                   : isBraceletStaging
                   ? "its exact construction and proportions, metal color and finish (yellow gold, rose gold, white gold, silver, two-tone, plated or oxidised — whatever the user's photograph shows) or its real non-metal material (leather, cord, silk, beads, pearls, resin, enamel), link or bead shape and repeat pattern, width and thickness, every stone's shape, cut, size and color, setting type, charms, motifs, clasp or closure type, engraving and branding"
                   : "its exact frame shape, silhouette, materials, colors, lens shape and tint, hinges, nose pads and branding";
@@ -6017,14 +6033,14 @@ MULTIPLE-ANGLE PRODUCT REFERENCE: The first ${1 + refinerAngleExtraUrls.length} 
                 : isBraceletStaging
                   ? " Exactly ONE bracelet appears in the output — the user's bracelet. Even if the user's photograph shows a stack or several pieces, pick the single main bracelet and render only that one."
                   : isNecklacesStaging
-                    ? " Exactly ONE necklace appears in the output — the user's necklace, with exactly ONE pendant. Even if the user's photograph shows layered necklaces or several pieces, pick the single main necklace and render only that one."
+                    ? necklaceRules.countRule
                     : "";
           const swapForbidden = isShoesStaging
             ? "FORBIDDEN POSES: do not tilt, lift, lean or rotate any shoe differently from the base scene; do not raise a shoe to display its sole; do not stand any shoe on its heel or toe. Every sole stays flat on the ground exactly as in the base scene."
             : isEarringsStaging
               ? "FORBIDDEN POSES: do not rotate, swing, tilt, flip or re-orient either earring differently from the base scene; do not lay them down flat, do not overlap them, do not change the gap between them, do not hang them from anything, and do not add a display bust, stand, card, box, hand, ear or model. Each earring hangs freely and vertically in exactly the position, scale and facing direction it has in the base scene."
               : isNecklacesStaging
-                ? "FORBIDDEN POSES: do not change how the necklace is arranged or which way it faces relative to the base scene. The chain is ONE single continuous strand — never let it twist, tangle, kink, double back, coil, cross over itself or split into two strands, and never change its length or the pendant's position on it. Never add a neck, bust, stand, hand, box, cushion or any other holder."
+                ? `FORBIDDEN POSES: do not change how the necklace is arranged or which way it faces relative to the base scene. The chain is ONE single continuous strand — never let it twist, tangle, kink, double back, coil, cross over itself or split into two strands, and ${necklaceRules.strandRule}. Never add a neck, bust, stand, hand, box, cushion or any other holder.`
                 : isBraceletChainStaging
                 ? "FORBIDDEN POSES: do not change how the bracelet is arranged — if the base scene shows it fastened in a closed loop it stays a closed loop, and if the base scene shows it laid out straight it stays perfectly straight. Never coil it, never let it twist, kink, cross over itself or pile up, and never add a wrist, hand, arm, display bar, stand, bust, box or cushion. The bracelet lies exactly as it does in the base scene."
                 : isBraceletBangleStaging
@@ -6065,13 +6081,7 @@ MULTIPLE-ANGLE PRODUCT REFERENCE: The first ${1 + refinerAngleExtraUrls.length} 
               : "";
           // 📿 Kolye sunum kilidi — kartların TEK anlamı bu üç sunum.
           const necklaceOrientationLock = isNecklacesStaging
-            ? `\n\nPRESENTATION LOCK — THIS IS THE WHOLE POINT OF THE SHOT: ${
-                stagingStyleValue === 1
-                  ? "The necklace is photographed at EXACTLY 0° — dead-on frontal: the chain runs across the upper part of the frame in a clean symmetric V, both sides mirroring each other and reaching toward the top corners, and the pendant hangs at the exact horizontal centre below it with its front face and stone in a plane perpendicular to the lens, pointing straight at the camera. Every chain link is readable and nothing is twisted. No tilt, no diagonal sweep."
-                  : stagingStyleValue === 2
-                    ? "The pendant is rotated EXACTLY 45° toward its own side and the chain runs diagonally across the upper frame, so the DEPTH of the bail, the thickness of the bezel and the side wall of the pendant read clearly while the stone still catches light. 0° (flat frontal) is WRONG here and so is a full 90° edge-on turn: it is the 45° three-quarter."
-                    : "The chain sweeps across the WHOLE frame in one wide, shallow diagonal arc of about 30° from one edge to the other, so its links are readable along the entire length, and the pendant hangs off-centre in the lower area with the camera about 30° above it. Not a symmetric V, not a tight centred composition."
-              } The user's own photograph may show the necklace coiled, bunched, folded or arranged in any other way — that is IRRELEVANT and must be discarded. The arrangement comes ONLY from the base scene. If the arrangement in your output differs from the base scene, the output is WRONG.`
+            ? `\n\nPRESENTATION LOCK — THIS IS THE WHOLE POINT OF THE SHOT: ${necklaceRules.lock} The user's own photograph may show the necklace coiled, bunched, folded or arranged in any other way — that is IRRELEVANT and must be discarded. The arrangement comes ONLY from the base scene${necklaceRules.chainOnly ? ", without its pendant" : ""}. If the arrangement in your output differs from it, the output is WRONG.`
             : "";
           const eyewearOrientationLock = isEyewearStaging
             ? `\n\nORIENTATION LOCK — THIS IS THE WHOLE POINT OF THE SHOT: ${
@@ -6188,7 +6198,8 @@ Finish quality: flawless professional e-commerce catalog photo — sharp focus e
           "completed",
           {
             result_image_url: upscaleOutcome.imageUrl,
-            enhanced_prompt: enhancedPrompt,
+            // Modele GERÇEKTEN giden metin (hazır tarzlarda Gemini metni kullanılmaz)
+            enhanced_prompt: refinerFinalPrompt,
             // Netleştirildiyse hangi kademede olduğunu kaydet (SimpleImageModal
             // bu bilgiye bakıp zoom aracını gösteriyor).
             ...(upscaleOutcome.appliedMp
