@@ -1,4 +1,4 @@
-// routes/generateImgToVidv2.js - Seedance 2.0 Enterprise version
+// routes/generateImgToVidv2.js - Muse Video 2 (varsayılan) + Seedance 2.0 Enterprise (Remix / yedek)
 const express = require("express");
 const router = express.Router();
 const { v4: uuidv4 } = require("uuid");
@@ -8,6 +8,9 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { fal } = require("@fal-ai/client");
+const { execFile } = require("child_process");
+const ffmpegPath = require("ffmpeg-static");
+const { getOriginalUrl } = require("../utils/imageOptimizer");
 
 const { supabase, supabaseAdmin } = require("../supabaseClient");
 const teamService = require("../services/teamService");
@@ -67,24 +70,73 @@ const SEEDANCE25_US_MODELS = {
 const KLING_I2V_MODEL_ID = "fal-ai/kling-video/o3/pro/image-to-video";
 const KLING_REF_MODEL_ID = "fal-ai/kling-video/o3/pro/reference-to-video";
 const FALLBACK_FAILED = "FALLBACK_FAILED";
-const FALLBACK_NEXT = { seedance: "s25", s25: "kling" };
+const FALLBACK_NEXT = { muse: "seedance", seedance: "s25", s25: "kling" };
 const KLING_MAX_REF_IMAGES = 7;
 const KLING_PROMPT_MAX = 2500;
 
-/** fal_request_id → { provider, modelId, requestId, pending } (öneksiz kayıtlar = Seedance 2.0) */
+// 🎞️ 17 Ara 2026 — varsayılan video modeli Meta Muse Video 2 (fal, $0,04/sn; Seedance 2.0 720p
+// ≈ $0,30/sn). Yalnız 720p üretir → 1080p istekleri 720p'ye iner (1080p ek ücreti alınmaz).
+// Muse video girdisi almadığı için Remix (referans video @Video1) Seedance 2.0'da kalır.
+// Muse her videoyu sesli üretir → sessiz istenen işlerde ses izi kalıcılaştırmada atılır
+// (öneki "muse:" = sessiz, "musea:" = sesli). 4096 px üstü görseli reddeder → girdiler 2048'e iner.
+const MUSE_MODELS = {
+  i2v: "meta/muse-video-2/image-to-video",
+  ref: "meta/muse-video-2/reference-to-video",
+};
+const MUSE_MAX_REF_IMAGES = 20;
+const MUSE_PROMPT_MAX = 9900;
+const MUSE_IMAGE_MAX_PX = 2048;
+
+/**
+ * fal_request_id → { provider, modelId, requestId, pending, stripAudio }
+ * (öneksiz kayıtlar = Seedance 2.0)
+ */
 function parseFalRequest(falRequestId) {
-  const m = typeof falRequestId === "string" ? falRequestId.match(/^(s25|kling):(.*)$/) : null;
+  const m = typeof falRequestId === "string" ? falRequestId.match(/^(s25|kling|muse|musea|seedance):(.*)$/) : null;
   if (m) {
-    const provider = m[1];
+    const isMuse = m[1] === "muse" || m[1] === "musea";
+    const provider = isMuse ? "muse" : m[1];
     return {
       provider,
       // status/result uygulama düzeyinde çalışır (flash/us, i2v/ref aynı kuyruk)
-      modelId: provider === "s25" ? SEEDANCE25_FLASH_MODELS.i2v : KLING_I2V_MODEL_ID,
+      // "seedance:" yalnız Muse → Seedance 2.0 devri sürerken ("seedance:pending") görülür
+      modelId:
+        provider === "muse"
+          ? MUSE_MODELS.i2v
+          : provider === "seedance"
+            ? SEEDANCE_MODEL_ID
+            : provider === "s25"
+            ? SEEDANCE25_FLASH_MODELS.i2v
+            : KLING_I2V_MODEL_ID,
       requestId: m[2],
       pending: m[2] === "pending",
+      stripAudio: m[1] === "muse",
+      keepAudio: m[1] === "musea",
     };
   }
-  return { provider: "seedance", modelId: SEEDANCE_MODEL_ID, requestId: falRequestId, pending: false };
+  return { provider: "seedance", modelId: SEEDANCE_MODEL_ID, requestId: falRequestId, pending: false, stripAudio: false, keepAudio: false };
+}
+
+/** Muse 4096 px üstü görseli reddeder → Supabase görselleri Cloudflare ile en fazla 2048 px'e iner */
+function museImageUrl(url) {
+  if (typeof url !== "string" || !url.includes("/storage/v1/")) return url;
+  const original = getOriginalUrl(url);
+  if (!/^https?:\/\//i.test(String(original))) return url;
+  return `https://diress.ai/cdn-cgi/image/width=${MUSE_IMAGE_MAX_PX},height=${MUSE_IMAGE_MAX_PX},fit=scale-down,quality=92,format=jpeg/${original}`;
+}
+
+/** Muse reddi mi? (gerçek kişi reddi ya da 422 girdi/içerik reddi → Seedance'a devredilir) */
+function isMuseRejection(err) {
+  if (isRealPersonRejection(err)) return true;
+  if (err?.status !== 422) return false;
+  const detail = err?.body?.detail;
+  if (!Array.isArray(detail)) return true;
+  return detail.some((d) => /content_policy|image_too_large|unprocessable|invalid/i.test(String(d?.type || "")));
+}
+
+/** Devir kararı: Muse için her girdi reddi, diğerleri için yalnız gerçek-kişi reddi */
+function shouldHandoff(err, provider) {
+  return provider === "muse" ? isMuseRejection(err) : isRealPersonRejection(err);
 }
 
 /** Seedance'ın "gerçek kişi benzerliği" GİRDİ reddi mi? (çıktı telif reddi vb. sayılmaz) */
@@ -114,16 +166,73 @@ function klingAspectRatio(aspectRatio) {
   return "9:16";
 }
 
-/** Kling istem sınırı 2500: son paragraf (storyboard/kalite kilidi) korunur, baştan kırpılır */
-function fitKlingPrompt(prompt) {
+/** İstem sınırı: son paragraf (storyboard/kalite kilidi) korunur, baştan kırpılır */
+function fitPrompt(prompt, max) {
   const text = String(prompt || "").trim();
-  if (text.length <= KLING_PROMPT_MAX) return text;
+  if (text.length <= max) return text;
   const cut = text.lastIndexOf("\n\n");
   const tail = cut > 0 ? text.slice(cut + 2) : "";
   if (tail && tail.length < 1000) {
-    return `${text.slice(0, KLING_PROMPT_MAX - tail.length - 2).trim()}\n\n${tail}`;
+    return `${text.slice(0, max - tail.length - 2).trim()}\n\n${tail}`;
   }
-  return text.slice(0, KLING_PROMPT_MAX);
+  return text.slice(0, max);
+}
+
+/** Kling istem sınırı 2500 */
+function fitKlingPrompt(prompt) {
+  return fitPrompt(prompt, KLING_PROMPT_MAX);
+}
+
+/**
+ * 🎞️ Muse Video 2 gönderimi → öneksiz fal request id döner.
+ * Bitiş karesi (arka görünüm) Muse'da yok → arka görünüm varsa referans moduna geçilir:
+ * @Image1 açılış karesi, @Image2 aynı kıyafetin arkası.
+ */
+async function submitMuseGeneration({
+  imageUrl,
+  prompt,
+  duration,
+  aspectRatio,
+  endImageUrl = null,
+  referenceMode = false,
+  imageUrls = null,
+}) {
+  let text = String(prompt || "").trim();
+  const useRef = referenceMode || !!endImageUrl;
+  let input;
+  if (useRef) {
+    const refs = (referenceMode && Array.isArray(imageUrls) && imageUrls.length ? imageUrls : [imageUrl, endImageUrl])
+      .filter(Boolean)
+      .slice(0, MUSE_MAX_REF_IMAGES)
+      .map(museImageUrl);
+    if (!referenceMode && endImageUrl) {
+      text = `Start exactly from @Image1 as the opening frame. @Image2 shows the back of the same garment; whenever the back becomes visible it must match @Image2 exactly.\n\n${text}`;
+    }
+    input = {
+      prompt: fitPrompt(text, MUSE_PROMPT_MAX),
+      reference_image_urls: refs,
+      duration: Number(duration),
+      resolution: "720p",
+      aspect_ratio: aspectRatio && aspectRatio !== "auto" ? aspectRatio : "9:16",
+    };
+  } else {
+    input = {
+      prompt: fitPrompt(text, MUSE_PROMPT_MAX),
+      image_url: museImageUrl(imageUrl),
+      duration: Number(duration),
+      resolution: "720p",
+      // "auto" → alan gönderilmez, Muse girdi görseline en yakın oranı seçer
+      ...(aspectRatio && aspectRatio !== "auto" ? { aspect_ratio: aspectRatio } : {}),
+    };
+  }
+  const modelId = useRef ? MUSE_MODELS.ref : MUSE_MODELS.i2v;
+  console.log(
+    `🎞️ [VIDEO-V2] Muse Video 2 (${useRef ? `reference, ${input.reference_image_urls.length} görsel` : "image"}) gönderiliyor:`,
+    JSON.stringify({ ...input, prompt: `${input.prompt.slice(0, 160)}…` }),
+  );
+  const { request_id: requestId } = await fal.queue.submit(modelId, { input, webhookUrl: null });
+  if (!requestId) throw new Error("fal.ai (Muse) did not return a request_id");
+  return requestId;
 }
 
 async function submitKlingGeneration({
@@ -171,6 +280,9 @@ async function submitKlingGeneration({
 
 /** Sağlayıcıya göre gönder → öneki eklenmiş fal_request_id döner */
 async function submitForProvider(provider, args) {
+  if (provider === "muse") {
+    return `${args.generateAudio ? "musea" : "muse"}:${await submitMuseGeneration(args)}`;
+  }
   if (provider === "kling") return `kling:${await submitKlingGeneration(args)}`;
   if (provider === "s25") {
     const models = args.resolution === "1080p" ? SEEDANCE25_US_MODELS : SEEDANCE25_FLASH_MODELS;
@@ -193,7 +305,7 @@ function submitArgsFromRow(generation) {
     referenceMode: isReferencePrompt(prompt),
     imageUrls: null,
     videoUrls: null,
-    generateAudio: false,
+    generateAudio: parseFalRequest(generation.fal_request_id).keepAudio,
   };
 }
 
@@ -655,7 +767,7 @@ function startBackgroundProgression(generationId, opts = {}) {
           } catch (resultErr) {
             // Gerçek-kişi reddi → sıradaki modele devret, döngü yeni id ile sürer
             if (
-              isRealPersonRejection(resultErr) &&
+              shouldHandoff(resultErr, falReq.provider) &&
               (await handoffToFallback(gen, falReq.provider))
             ) {
               await new Promise((r) => setTimeout(r, intervalMs));
@@ -682,7 +794,8 @@ function startBackgroundProgression(generationId, opts = {}) {
           const supabaseUrl = await persistFalVideoToSupabase(
             falUrl,
             gen.user_id,
-            generationId
+            generationId,
+            { stripAudio: falReq.stripAudio }
           );
           const processingTime = Math.round(
             (Date.now() - new Date(gen.created_at).getTime()) / 1000
@@ -877,7 +990,27 @@ async function tusUploadFileToSupabase({
   return publicUrl;
 }
 
-async function persistFalVideoToSupabase(videoUrl, userId, generationId) {
+/** Ses izini yeniden kodlamadan atar; dosyayı yerinde değiştirir. Hata olursa dosyaya dokunmaz. */
+async function stripAudioTrack(filePath, generationId) {
+  const silentPath = filePath.replace(/\.mp4$/, "") + "-silent.mp4";
+  try {
+    await new Promise((resolve, reject) => {
+      execFile(
+        ffmpegPath,
+        ["-y", "-v", "error", "-i", filePath, "-map", "0:v", "-c", "copy", "-an", "-movflags", "+faststart", silentPath],
+        { timeout: 60000, maxBuffer: 4 * 1024 * 1024 },
+        (err, _stdout, stderr) => (err ? reject(new Error(String(stderr || err.message).slice(0, 300))) : resolve()),
+      );
+    });
+    await fs.promises.rename(silentPath, filePath);
+    console.log(`🔇 [VIDEO-V2] ${generationId} ses izi kaldırıldı`);
+  } catch (err) {
+    console.warn(`⚠️ [VIDEO-V2] ${generationId} ses izi kaldırılamadı (sesli yüklenecek):`, err?.message);
+    fs.promises.unlink(silentPath).catch(() => {});
+  }
+}
+
+async function persistFalVideoToSupabase(videoUrl, userId, generationId, { stripAudio = false } = {}) {
   if (!videoUrl || !userId || !generationId) {
     return videoUrl;
   }
@@ -924,6 +1057,12 @@ async function persistFalVideoToSupabase(videoUrl, userId, generationId) {
         writer.on("error", reject);
         response.data.on("error", reject);
       });
+
+      // 🔇 Muse her videoyu sesli üretir; sessiz istenen işlerde ses izi atılır
+      // (yeniden kodlama yok, yalnız -an). Başarısız olursa sesli dosya yüklenir.
+      if (stripAudio) {
+        await stripAudioTrack(tmpFilePath, generationId);
+      }
 
       const stats = fs.statSync(tmpFilePath);
       const sizeMb = (stats.size / 1024 / 1024).toFixed(2);
@@ -1229,8 +1368,11 @@ router.post("/generateImgToVidv2", async (req, res) => {
     await incrementTrialVideoCount({ supabase, userId });
 
     const normalizedDuration = normalizeDuration(duration);
-    const normalizedResolution = normalizeResolution(resolution);
     const normalizedAspectRatio = normalizeAspectRatio(aspect_ratio);
+    // 🎞️ Varsayılan model Muse Video 2 (yalnız 720p). Remix (referans video) Seedance 2.0'da kalır.
+    const videoProvider = referenceVideoUrl ? "seedance" : "muse";
+    // Muse'da 1080p yok → 720p üretilir ve 720p fiyatı alınır (1080p ek ücreti yok)
+    const normalizedResolution = videoProvider === "muse" ? "720p" : normalizeResolution(resolution);
 
     creditCost = getCreditCost(
       normalizedDuration,
@@ -1386,9 +1528,24 @@ router.post("/generateImgToVidv2", async (req, res) => {
       videoUrls: referenceVideoUrl ? [referenceVideoUrl] : null,
       generateAudio: skillBrief ? !!generate_audio : false,
     };
-    const requestId = await submitSeedanceGeneration(submitArgs);
+    let requestId;
+    if (videoProvider === "muse") {
+      try {
+        requestId = await submitForProvider("muse", submitArgs);
+      } catch (museErr) {
+        // Muse gönderimi düşerse (servis/şema hatası) iş Seedance 2.0 ile sürer; kredi aynı
+        console.error(
+          "⚠️ [VIDEO-V2] Muse gönderimi başarısız, Seedance 2.0'a geçiliyor:",
+          museErr?.status || "",
+          JSON.stringify(museErr?.body || museErr?.message || "").slice(0, 300),
+        );
+        requestId = await submitSeedanceGeneration(submitArgs);
+      }
+    } else {
+      requestId = await submitSeedanceGeneration(submitArgs);
+    }
 
-    console.log(`✅ [VIDEO-V2] Seedance request id: ${requestId}${isReferenceMode(brief) ? " (reference)" : ""}`);
+    console.log(`✅ [VIDEO-V2] ${videoProvider} request id: ${requestId}${isReferenceMode(brief) ? " (reference)" : ""}`);
 
     const generationId = uuidv4();
     // Seedance gerçek-kişi reddederse devir (2.5 / Kling) aynı girdileri kullanır
@@ -1578,7 +1735,8 @@ router.get("/videoStatusV2/:generationId", async (req, res) => {
             videoUrl = await persistFalVideoToSupabase(
               videoUrl,
               generation.user_id,
-              generationId
+              generationId,
+              { stripAudio: falReq.stripAudio }
             );
           } else {
             status = "failed";
@@ -1597,7 +1755,7 @@ router.get("/videoStatusV2/:generationId", async (req, res) => {
     } catch (pollError) {
       // 🧑 Gerçek-kişi reddi → sıradaki modele devret; istemci "processing" görmeye devam eder
       if (
-        isRealPersonRejection(pollError) &&
+        shouldHandoff(pollError, falReq.provider) &&
         (await handoffToFallback(generation, falReq.provider))
       ) {
         return res.status(200).json({
@@ -1768,5 +1926,8 @@ router.get("/videoGenerationsV2/:userId", async (req, res) => {
     return res.status(500).json({ success: false, error: error.message });
   }
 });
+
+// Birim testleri için iç yardımcılar
+router._test = { parseFalRequest, museImageUrl, isMuseRejection, shouldHandoff, fitPrompt, submitMuseGeneration, submitForProvider, FALLBACK_NEXT };
 
 module.exports = router;
