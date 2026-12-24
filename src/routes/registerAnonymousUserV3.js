@@ -2,7 +2,7 @@
 const express = require("express");
 const router = express.Router();
 const { v4: uuidv4 } = require("uuid");
-const { supabase } = require("../supabaseClient"); // Halihazırda BE tarafında supabaseClient.js var
+const { supabase, supabaseAdmin } = require("../supabaseClient"); // Halihazırda BE tarafında supabaseClient.js var
 
 async function provisionPush(userId, body) {
   try { return await require('../services/acquisitionPush').getAcquisitionPush().provision(userId, body); }
@@ -36,7 +36,8 @@ router.post("/registerAnonymousUser", async (req, res) => {
     console.log("🆔 [REGISTER] userId:", userId, "deviceId:", deviceId);
 
     // 🛡️ GÜVENLIK: Device ID bazlı kredi kontrolü
-    if (deviceId) {
+    // Do not replace a known iOS account with a different account on a shared device.
+    if (deviceId && !(platform === "ios" && userId)) {
       // PostgreSQL function ile device kredi uygunluğunu kontrol et
       const { data: creditCheck, error: creditCheckError } = await supabase.rpc(
         "check_device_credit_eligibility",
@@ -93,6 +94,27 @@ router.post("/registerAnonymousUser", async (req, res) => {
           }
         }
       }
+    }
+
+    // The server chooses the amount, eligibility and new account id atomically.
+    // No credit mutation for an existing user, restore, Android or web request.
+    if (!userId && platform === "ios" && typeof deviceId === "string" &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(deviceId) &&
+        deviceId !== "00000000-0000-0000-0000-000000000000") {
+      if (!supabaseAdmin) return res.status(503).json({ message: "Registration unavailable" });
+      const {data, error} = await supabaseAdmin.rpc("diress_register_ios_v1", {
+        p_device: deviceId, p_version: metadataUpdates.app_version || null,
+        p_theme: metadataUpdates.theme_mode || null,
+      });
+      if (error || !data?.userId || !Number.isInteger(data.creditBalance)) {
+        console.error("[IOS_REGISTRATION] transaction failed", error?.code);
+        return res.status(503).json({ message: "Registration unavailable" });
+      }
+      return res.status(200).json({
+        message: "Yeni anonim kullanıcı oluşturuldu",
+        userId: data.userId, creditBalance: data.creditBalance, isNewUser: true,
+        acquisitionPushToken: await provisionPush(data.userId, req.body),
+      });
     }
 
     // Eğer istekle bir userId geldi ise bu kullanıcı zaten var mı bak

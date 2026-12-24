@@ -801,11 +801,8 @@ router.post("/webhookv2", async (req, res) => {
       baseProductId,
     );
 
-    // Trial-aware grant: when period_type === 'TRIAL' AND app_config.trial_enabled is true,
-    // grant trial_credits (default 2000) instead of the full package credits.
-    // RENEWAL events (period_type === 'NORMAL', including trial→paid conversion) fall through
-    // to the package-credits path below, so users top up to the full amount once charged.
-    // If trial_enabled is false (kill-switch), the webhook acts as before regardless of period_type.
+    // Apple can deliver an existing trial after introductory offers are disabled.
+    // Keep the original trial amount and lifecycle, regardless of paywall visibility.
     let creditsToAdd = packageCredits;
     let isTrialGrant = false;
     if (period_type === "TRIAL" && type === "INITIAL_PURCHASE") {
@@ -856,10 +853,10 @@ router.post("/webhookv2", async (req, res) => {
             .limit(1)
             .maybeSingle();
 
-          if (trialCfg?.trial_enabled === true) {
-            const trialCredits = Number.isFinite(trialCfg.trial_credits)
+          if (configPlatform === "ios" || trialCfg?.trial_enabled === true) {
+            const trialCredits = Number.isFinite(trialCfg?.trial_credits)
               ? trialCfg.trial_credits
-              : 150;
+              : (configPlatform === "ios" ? 200 : 150);
             creditsToAdd = trialCredits;
             isTrialGrant = true;
             console.log(
@@ -871,8 +868,12 @@ router.post("/webhookv2", async (req, res) => {
             );
           }
         } catch (cfgErr) {
+          if (configPlatform === "ios") {
+            creditsToAdd = 200;
+            isTrialGrant = true;
+          }
           console.warn(
-            "⚠️ [RC_WEBHOOK_V2] app_config read for trial failed, falling back to full credits:",
+            "⚠️ [RC_WEBHOOK_V2] app_config read for trial failed, using platform fallback:",
             cfgErr?.message || cfgErr,
           );
         }
