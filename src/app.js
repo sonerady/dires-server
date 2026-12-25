@@ -325,6 +325,7 @@ app.use("/api/refiner-download", refinerDownloadRoutes);
 app.use("/api", registerAnonymousUserRouter);
 app.use("/api/v2", registerAnonymousUserRouterV2);
 app.use("/api/v3", registerAnonymousUserRouterV3);
+app.use("/api/rustore", require("./routes/rustoreRoutes"));
 app.use("/api/users", userMetadataRouter);
 app.use("/api", generateImgToVidRouter);
 app.use("/api", videoPreviewGridRouter); // 🧩 /api/videoPreviewGrid/generate + /status/:previewId

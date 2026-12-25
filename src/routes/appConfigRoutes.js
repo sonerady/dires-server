@@ -82,6 +82,16 @@ const normaliseStoreUrl = (baseUrl, lang) => {
   }
 };
 
+// RuStore sürümünün numarası ve mağazası ayrıdır: Play'in zorunlu güncellemesi ona uygulanmaz.
+// Gerekirse app_config(android).metadata.rustore = { min_version, latest_version } ile yönetilir.
+const RUSTORE_URL = "https://www.rustore.ru/catalog/app/com.monalisa.diress.rustore";
+const applyRuStore = (payload) => {
+  const own = payload.metadata?.rustore || {};
+  return { ...payload, minVersion: own.min_version || null, latestVersion: own.latest_version || null,
+    forceUpdate: Boolean(own.min_version), updateUrl: RUSTORE_URL, changelogUrl: null, trialEnabled: false };
+};
+const isRuStoreRequest = (req) => String(req.get?.("x-diress-store") || "").toLowerCase() === "rustore";
+
 router.get("/app-config/version", async (req, res) => {
   try {
     const platform = normalisePlatform(req.query.platform || req.query.os);
@@ -146,7 +156,7 @@ router.get("/app-config/version", async (req, res) => {
         lang,
         fetchedAt: new Date().toISOString(),
       };
-      return res.json({ success: true, data: defaultPayload });
+      return res.json({ success: true, data: isRuStoreRequest(req) ? applyRuStore(defaultPayload) : defaultPayload });
     }
 
     const responsePayload = {
@@ -184,7 +194,7 @@ router.get("/app-config/version", async (req, res) => {
       fetchedAt: new Date().toISOString(),
     };
 
-    return res.json({ success: true, data: responsePayload });
+    return res.json({ success: true, data: isRuStoreRequest(req) ? applyRuStore(responsePayload) : responsePayload });
   } catch (error) {
     console.error("❌ [APP_CONFIG] Unexpected error:", error);
     return res.status(500).json({

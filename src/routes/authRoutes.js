@@ -653,6 +653,9 @@ const getPlanTypeFromEntitlements = (entitlements) => {
  * @returns {{activeEntitlements: string[], activeProductIds: string[]}|null} null = RC'ye ulaşılamadı
  */
 const fetchRevenueCatProState = async (userId) => {
+  // RuStore abonesi RevenueCat'te görünmez; aktifse düşürme.
+  const rustoreProducts = await require("../services/rustore").activeRuStoreProducts(userId);
+  if (rustoreProducts.length) return { activeEntitlements: [], activeProductIds: rustoreProducts };
   const apiKey = process.env.REVENUECAT_API_KEY;
   if (!apiKey) return null;
   try {

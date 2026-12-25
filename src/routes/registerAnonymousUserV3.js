@@ -4,6 +4,8 @@ const router = express.Router();
 const { v4: uuidv4 } = require("uuid");
 const { supabase, supabaseAdmin } = require("../supabaseClient"); // Halihazırda BE tarafında supabaseClient.js var
 
+const isRuStoreRequest = (req) => String(req.get?.("x-diress-store") || "").toLowerCase() === "rustore";
+
 async function provisionPush(userId, body) {
   try { return await require('../services/acquisitionPush').getAcquisitionPush().provision(userId, body); }
   catch (error) { console.warn('[Acquisition push] Enrollment unavailable:', error.message); return null; }
@@ -115,6 +117,26 @@ router.post("/registerAnonymousUser", async (req, res) => {
         userId: data.userId, creditBalance: data.creditBalance, isNewUser: true,
         acquisitionPushToken: await provisionPush(data.userId, req.body),
       });
+    }
+
+    // RuStore sürümü: aynı kural (cihaz başına bir kez 200 kredi), ayrı kayıt. Play Android'i etkilemez.
+    if (!userId && platform === "android" && supabaseAdmin && isRuStoreRequest(req) &&
+        typeof deviceId === "string" && /^[a-f0-9]{12,16}$/i.test(deviceId) && !/^0+$/.test(deviceId)) {
+      const { data, error } = await supabaseAdmin.rpc("diress_register_rustore_v1", {
+        p_device: deviceId, p_version: metadataUpdates.app_version || null, p_theme: metadataUpdates.theme_mode || null,
+      });
+      if (!error && data?.userId) {
+        return res.status(200).json({
+          message: "Yeni anonim kullanıcı oluşturuldu",
+          userId: data.userId, creditBalance: data.creditBalance, isNewUser: true,
+          acquisitionPushToken: await provisionPush(data.userId, req.body),
+        });
+      }
+      // PGRST202 = migration henüz uygulanmamış → hediyesiz normal kayıtla devam et.
+      if (error?.code !== "PGRST202") {
+        console.error("[RUSTORE_REGISTRATION] transaction failed", error?.code);
+        return res.status(503).json({ message: "Registration unavailable" });
+      }
     }
 
     // Eğer istekle bir userId geldi ise bu kullanıcı zaten var mı bak
