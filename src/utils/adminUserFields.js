@@ -26,6 +26,7 @@ const USER_SELECT = [
       "team_max_members",
       "team_subscription_active",
       "platform",
+      "app_store",
       "app_version",
       "theme_mode",
       "metadata_updated_at",

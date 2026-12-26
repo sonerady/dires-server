@@ -239,6 +239,11 @@ app.use(require("./utils/nbRouting").nbRoutingMiddleware);
   const { supabaseAdmin: countryDb } = require("./supabaseClient");
   if (countryDb) app.use(createUserCountryMiddleware(countryDb, console));
 }
+// Mağaza etiketi — RuStore sürümünden gelen kullanıcı (admin Platform sütunu)
+{
+  const { supabaseAdmin: storeDb } = require("./supabaseClient");
+  if (storeDb) app.use(require("./middleware/userStore").createUserStoreMiddleware(storeDb, console));
+}
 
 // Results klasörüne statik dosya erişimi sağla
 app.use("/results", express.static(path.join(__dirname, "../results")));
